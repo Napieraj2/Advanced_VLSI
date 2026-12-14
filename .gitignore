@@ -38,3 +38,6 @@ slprj/
 *.bak
 *.orig
 .vscode/
+
+# Private Rederive practice notes
+/.rederive/
