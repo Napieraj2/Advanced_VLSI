@@ -29,7 +29,9 @@ module tb_viterbi_soft_decoder_cosim;
     localparam LATENCY         = (PIPELINE != 0) ? 2 : 0;
 
     parameter integer N_BITS_PER_POINT = 10000;
-    parameter integer TAIL_BITS        = 2;
+    // Encoder termination takes two symbols. Keep advancing traceback
+    // with valid symbols for a full window, including the soft pipeline.
+    parameter integer TAIL_BITS        = TB_DEPTH;
     parameter integer TOTAL_BITS       = N_BITS_PER_POINT + TAIL_BITS;
     parameter integer N_POINTS         = 9;
 
@@ -37,8 +39,8 @@ module tb_viterbi_soft_decoder_cosim;
     reg                          clk      = 1'b0;
     reg                          rst_n    = 1'b0;
     reg                          in_valid = 1'b0;
-    reg  signed [SOFT_W-1:0]     soft0    = '0;
-    reg  signed [SOFT_W-1:0]     soft1    = '0;
+    reg  signed [SOFT_W-1:0]     soft0    = {SOFT_W{1'b0}};
+    reg  signed [SOFT_W-1:0]     soft1    = {SOFT_W{1'b0}};
     wire                         decoded_valid;
     wire                         decoded_bit;
 
@@ -84,11 +86,12 @@ module tb_viterbi_soft_decoder_cosim;
             // ---- DUT cold-start reset (once per Eb/N0 point) ---------------
             rst_n    = 1'b0;
             in_valid = 1'b0;
-            soft0    = '0;
-            soft1    = '0;
-            @(posedge clk); @(posedge clk); @(posedge clk); @(posedge clk);
+            soft0    = {SOFT_W{1'b0}};
+            soft1    = {SOFT_W{1'b0}};
+            // Drive and sample between DUT rising edges to avoid races.
+            repeat (4) @(negedge clk);
             rst_n = 1'b1;
-            @(posedge clk);
+            @(negedge clk);
 
             dec_count = 0;
 
@@ -102,19 +105,19 @@ module tb_viterbi_soft_decoder_cosim;
                 in_valid = 1'b1;
                 soft0    = code0[SOFT_W-1:0];
                 soft1    = code1[SOFT_W-1:0];
-                @(posedge clk);
+                @(negedge clk);
                 if (decoded_valid) begin
                     dec_buf[dec_count] = decoded_bit;
                     dec_count = dec_count + 1;
                 end
             end
 
-            // ---- Drain traceback + pipeline latency -----------------------
+            // ---- Drain remaining pipeline registers -----------------------
             in_valid = 1'b0;
-            soft0    = '0;
-            soft1    = '0;
+            soft0    = {SOFT_W{1'b0}};
+            soft1    = {SOFT_W{1'b0}};
             for (k = 0; k < TB_DEPTH + LATENCY + 4; k = k + 1) begin
-                @(posedge clk);
+                @(negedge clk);
                 if (decoded_valid) begin
                     dec_buf[dec_count] = decoded_bit;
                     dec_count = dec_count + 1;

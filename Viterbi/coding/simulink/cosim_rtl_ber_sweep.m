@@ -10,10 +10,8 @@ function cosim_rtl_ber_sweep(varargin)
 % plots/cosim_rtl_ber.csv.
 %
 % Each Eb/N0 point is driven as one continuous N_BITS_PER_POINT-bit payload
-% (plus 2 tail bits) with a single cold-start reset at the top of the point.
-% This relies on NORMALIZE = 1 in viterbi_soft_decoder.v to keep the 16-bit
-% signed path metric bounded; the hard decoder's metric is bounded to
-% {-2, 0, +2} per symbol intrinsically.
+% followed by a full traceback window of valid zero-input symbols passed
+% through the same encoder and noisy channel. Both decoders use NORMALIZE = 1.
 %
 % Optional name/value arguments:
 %   'EbN0'             [0:1:8]   Eb/N0 grid in dB (length must match the
@@ -26,7 +24,7 @@ function cosim_rtl_ber_sweep(varargin)
 %   'VsimExe'          'vsim'
 %
 % Requires: Communications Toolbox (poly2trellis, convenc) and a ModelSim /
-% Questa install on PATH (vlog + vsim).
+% Questa install on PATH (vlib, vlog and vsim).
 
 p = inputParser;
 addParameter(p, 'EbN0',           0:1:8);
@@ -40,6 +38,11 @@ EbN0_dB         = p.Results.EbN0(:).';
 N_BITS_PER_POINT= p.Results.NBitsPerPoint;
 NOM_LEVEL       = p.Results.NomLevel;
 branch          = lower(p.Results.Branch);
+if ~any(strcmp(branch, {'soft','hard','both'}))
+    error('cosim:branch', 'Branch must be soft, hard or both.');
+end
+validateattributes(N_BITS_PER_POINT, {'double'}, {'scalar','finite','integer','positive'});
+validateattributes(EbN0_dB, {'numeric'}, {'nonempty','real','finite'});
 vlogExe         = p.Results.VlogExe;
 vsimExe         = p.Results.VsimExe;
 
@@ -49,7 +52,10 @@ plotsDir   = fullfile(here, 'plots');
 if ~exist(plotsDir, 'dir'); mkdir(plotsDir); end
 
 CODE_RATE = 1/2;
-TAIL_BITS = 2;
+% The hard decoder needs TB_DEPTH-1 lookahead symbols and the pipelined
+% soft decoder needs TB_DEPTH. Idle clocks do not advance the survivors.
+TB_DEPTH = 12;
+TAIL_BITS = TB_DEPTH;
 TOTAL_BITS_PER_POINT = N_BITS_PER_POINT + TAIL_BITS;
 trellis = poly2trellis(3, [7 5]);
 
@@ -87,51 +93,20 @@ end
 
 results = struct('EbN0', EbN0_dB, ...
                  'BER_soft_rtl', nan(1,N_POINTS), ...
-                 'err_soft_rtl', zeros(1,N_POINTS), ...
+                 'err_soft_rtl', nan(1,N_POINTS), ...
                  'BER_hard_rtl', nan(1,N_POINTS), ...
-                 'err_hard_rtl', zeros(1,N_POINTS), ...
+                 'err_hard_rtl', nan(1,N_POINTS), ...
                  'bits',         N_BITS_PER_POINT*ones(1,N_POINTS));
 
-% -------------------------------------------------------------------------
-% Soft branch
-% -------------------------------------------------------------------------
+params = struct('N_BITS_PER_POINT', N_BITS_PER_POINT, 'N_POINTS', N_POINTS, ...
+                'TB_DEPTH', TB_DEPTH, 'TAIL_BITS', TAIL_BITS);
 if any(strcmp(branch, {'soft','both'}))
-    fprintf('### Soft cosim: %d points x %d bits/point (continuous, no intra-point reset)\n', ...
-            N_POINTS, N_BITS_PER_POINT);
-    stim = fullfile(verilogDir, 'stim_soft.txt');
-    out  = fullfile(verilogDir, 'dec_soft.txt');
-    write_pairs_int(stim, all_soft0, all_soft1);
-
-    [rc, log] = run_modelsim(verilogDir, vlogExe, vsimExe, ...
-        {'viterbi_soft_decoder.v', 'tb_viterbi_soft_decoder_cosim.v'}, ...
-        'tb_viterbi_soft_decoder_cosim', ...
-        struct('N_BITS_PER_POINT', N_BITS_PER_POINT, ...
-               'N_POINTS',         N_POINTS));
-    if rc ~= 0; disp(log); error('ModelSim soft run failed'); end
-
-    dec = read_dec_file(out, N_BITS_PER_POINT, N_POINTS);
-    [results.BER_soft_rtl, results.err_soft_rtl] = score(dec, all_data);
+    [results.BER_soft_rtl, results.err_soft_rtl] = run_branch('soft', ...
+        all_soft0, all_soft1, all_data, verilogDir, vlogExe, vsimExe, params);
 end
-
-% -------------------------------------------------------------------------
-% Hard branch
-% -------------------------------------------------------------------------
 if any(strcmp(branch, {'hard','both'}))
-    fprintf('### Hard cosim: %d points x %d bits/point (continuous, no intra-point reset)\n', ...
-            N_POINTS, N_BITS_PER_POINT);
-    stim = fullfile(verilogDir, 'stim_hard.txt');
-    out  = fullfile(verilogDir, 'dec_hard.txt');
-    write_pairs_int(stim, all_hard0, all_hard1);
-
-    [rc, log] = run_modelsim(verilogDir, vlogExe, vsimExe, ...
-        {'viterbi_hard_decoder.v', 'tb_viterbi_hard_decoder_cosim.v'}, ...
-        'tb_viterbi_hard_decoder_cosim', ...
-        struct('N_BITS_PER_POINT', N_BITS_PER_POINT, ...
-               'N_POINTS',         N_POINTS));
-    if rc ~= 0; disp(log); error('ModelSim hard run failed'); end
-
-    dec = read_dec_file(out, N_BITS_PER_POINT, N_POINTS);
-    [results.BER_hard_rtl, results.err_hard_rtl] = score(dec, all_data);
+    [results.BER_hard_rtl, results.err_hard_rtl] = run_branch('hard', ...
+        all_hard0, all_hard1, all_data, verilogDir, vlogExe, vsimExe, params);
 end
 
 % -------------------------------------------------------------------------
@@ -157,10 +132,15 @@ fprintf('Wrote %s\n', csvPath);
 
 f = figure('Color','w','Position',[100 100 720 480]);
 floor_v = 0.5/max(results.bits);
-y_soft = max(results.BER_soft_rtl, floor_v);
-y_hard = max(results.BER_hard_rtl, floor_v);
-semilogy(EbN0_dB, y_soft, '-o', 'LineWidth',1.6, 'DisplayName','Soft RTL'); hold on;
-semilogy(EbN0_dB, y_hard, '-s', 'LineWidth',1.6, 'DisplayName','Hard RTL');
+if ~strcmp(branch, 'hard')
+    semilogy(EbN0_dB, max(results.BER_soft_rtl, floor_v), '-o', ...
+        'LineWidth',1.6, 'DisplayName','Soft RTL');
+    hold on;
+end
+if ~strcmp(branch, 'soft')
+    semilogy(EbN0_dB, max(results.BER_hard_rtl, floor_v), '-s', ...
+        'LineWidth',1.6, 'DisplayName','Hard RTL');
+end
 grid on; xlabel('E_b/N_0 (dB)'); ylabel('BER');
 title(sprintf('RTL cosim BER (%d bits/point)', results.bits(1)));
 legend('Location','southwest'); ylim([floor_v*0.5 1]);
@@ -172,6 +152,26 @@ fprintf('Wrote %s\n', pngPath);
 end
 
 % =========================================================================
+function [ber, errs] = run_branch(name, a, b, data, srcDir, vlogExe, vsimExe, params)
+% Isolate the simulator library and output. A failed run cannot reuse a
+% previous dec_*.txt or remove a developer's existing ModelSim work library.
+workDir = tempname;
+[ok, msg, id] = mkdir(workDir);
+if ~ok || ~isempty(id); error('cosim:workspace', 'Cannot create workspace: %s', msg); end
+cleanup = onCleanup(@() rmdir(workDir, 's'));
+dut = ['viterbi_' name '_decoder'];
+top = ['tb_' dut '_cosim'];
+srcFiles = {[dut '.v'], [top '.v']};
+for k = 1:numel(srcFiles)
+    copyfile(fullfile(srcDir, srcFiles{k}), workDir);
+end
+fprintf('%s cosim: %d points x %d payload bits/point\n', name, params.N_POINTS, params.N_BITS_PER_POINT);
+write_pairs_int(fullfile(workDir, ['stim_' name '.txt']), a, b);
+[rc, log] = run_modelsim(workDir, vlogExe, vsimExe, srcFiles, top, params);
+if rc ~= 0; error('cosim:simulator', 'ModelSim %s run failed\n%s', name, log); end
+[ber, errs] = score_cosim_bits(fullfile(workDir, ['dec_' name '.txt']), data);
+end
+
 function write_pairs_int(path, A, B)
 % Flatten A and B (same size) into one "a b" decimal-int line per element.
 A = double(A(:));
@@ -184,64 +184,20 @@ end
 
 function [rc, log] = run_modelsim(workDir, vlogExe, vsimExe, srcFiles, top, gParams)
 % Run a ModelSim batch compile + simulate from workDir.  Returns combined log.
-% gParams is a containers.Map (or struct) of top-level parameter overrides.
-if nargin < 6; gParams = struct(); end
 oldDir = cd(workDir);
 cleaner = onCleanup(@() cd(oldDir));
-% Fresh work library
-if exist('work', 'dir'); try; rmdir('work', 's'); catch; end; end
-[rc, l1] = system(sprintf('vlib work'));
+[rc, l1] = system('vlib work');
 if rc ~= 0; log = l1; return; end
 src = sprintf(' "%s"', srcFiles{:});
 cmd = sprintf('"%s" -quiet -work work%s', vlogExe, src);
 [rc, l2] = system(cmd);
 if rc ~= 0; log = sprintf('%s\n%s', l1, l2); return; end
 gFlags = '';
-if isstruct(gParams)
-    fn = fieldnames(gParams);
-    for i = 1:numel(fn); gFlags = [gFlags sprintf(' -G%s=%g', fn{i}, gParams.(fn{i}))]; end %#ok<AGROW>
+fn = fieldnames(gParams);
+for i = 1:numel(fn)
+    gFlags = [gFlags sprintf(' -G%s=%d', fn{i}, gParams.(fn{i}))]; %#ok<AGROW>
 end
 cmd = sprintf('"%s" -c -quiet%s -do "run -all; quit -f" %s', vsimExe, gFlags, top);
 [rc, l3] = system(cmd);
 log = sprintf('%s\n%s\n%s', l1, l2, l3);
-end
-
-function dec = read_dec_file(path, NBITS, N_POINTS)
-fid = fopen(path, 'r');
-if fid < 0; error('Cannot open %s', path); end
-% Lines are either 0/1 or 'X' (uninitialized).  Read all then parse.
-raw = textscan(fid, '%s', NBITS*N_POINTS);
-fclose(fid);
-raw = raw{1};
-v = nan(numel(raw),1);
-for i = 1:numel(raw)
-    s = raw{i};
-    if ~isempty(s) && (s(1) == '0' || s(1) == '1')
-        v(i) = double(s(1)) - double('0');
-    end
-end
-expected = NBITS*N_POINTS;
-if numel(v) ~= expected
-    warning('cosim_rtl_ber_sweep:length', ...
-            'Decoded file %s has %d lines, expected %d', path, numel(v), expected);
-    if numel(v) > expected; v = v(1:expected); end
-    if numel(v) < expected; v(end+1:expected) = NaN; end
-end
-dec = reshape(v, NBITS, N_POINTS);
-end
-
-function [BER, errs] = score(dec, data)
-% dec, data: NBITS x N_POINTS  (data is uint8, dec is double w/ NaN)
-N_POINTS = size(dec, 2);
-BER  = nan(1, N_POINTS);
-errs = zeros(1, N_POINTS);
-for ip = 1:N_POINTS
-    d  = double(data(:,ip));
-    r  = dec(:,ip);
-    valid = ~isnan(r);
-    e = sum(d(valid) ~= r(valid));
-    n = sum(valid);
-    errs(ip) = e;
-    if n > 0; BER(ip) = e / n; else; BER(ip) = NaN; end
-end
 end

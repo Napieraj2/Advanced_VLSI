@@ -8,9 +8,8 @@
 // "stim_hard.txt" (one "rx0 rx1" pair per line, each 0 or 1) and writes one
 // decoded data bit per payload bit to "dec_hard.txt".
 //
-// Hard-decoder path metrics live in {-2, 0, +2}, so the 16-bit signed path
-// metric does not saturate; each Eb/N0 point is driven as a single continuous
-// N_BITS_PER_POINT-bit run with one cold-start reset at the top of the point.
+// Path-metric normalization is enabled in the DUT. Each Eb/N0 point has
+// one cold-start reset followed by a continuous payload and valid tail.
 // =============================================================================
 
 module tb_viterbi_hard_decoder_cosim;
@@ -21,7 +20,9 @@ module tb_viterbi_hard_decoder_cosim;
     localparam LATENCY         = (PIPELINE != 0) ? 1 : 0;
 
     parameter integer N_BITS_PER_POINT = 10000;
-    parameter integer TAIL_BITS        = 2;
+    // Encoder termination takes two symbols. Keep advancing traceback
+    // with valid symbols for a full window, including the soft pipeline.
+    parameter integer TAIL_BITS        = TB_DEPTH;
     parameter integer TOTAL_BITS       = N_BITS_PER_POINT + TAIL_BITS;
     parameter integer N_POINTS         = 9;
 
@@ -74,9 +75,10 @@ module tb_viterbi_hard_decoder_cosim;
             in_valid = 1'b0;
             rx0      = 1'b0;
             rx1      = 1'b0;
-            @(posedge clk); @(posedge clk); @(posedge clk); @(posedge clk);
+            // Drive and sample between DUT rising edges to avoid races.
+            repeat (4) @(negedge clk);
             rst_n = 1'b1;
-            @(posedge clk);
+            @(negedge clk);
 
             dec_count = 0;
 
@@ -89,7 +91,7 @@ module tb_viterbi_hard_decoder_cosim;
                 in_valid = 1'b1;
                 rx0      = b0[0];
                 rx1      = b1[0];
-                @(posedge clk);
+                @(negedge clk);
                 if (decoded_valid) begin
                     dec_buf[dec_count] = decoded_bit;
                     dec_count = dec_count + 1;
@@ -100,7 +102,7 @@ module tb_viterbi_hard_decoder_cosim;
             rx0      = 1'b0;
             rx1      = 1'b0;
             for (k = 0; k < TB_DEPTH + LATENCY + 4; k = k + 1) begin
-                @(posedge clk);
+                @(negedge clk);
                 if (decoded_valid) begin
                     dec_buf[dec_count] = decoded_bit;
                     dec_count = dec_count + 1;

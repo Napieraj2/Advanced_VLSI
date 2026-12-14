@@ -349,7 +349,7 @@ Viterbi_Decoder_Project       % BER sweep, plot, coding-gain table
 ```matlab
 cd Viterbi/coding/simulink
 build_viterbi_simulink_model  % regenerates Viterbi_Simulink_Model.slx
-run_simulink_ber_sweep        % toolbox sweep -> Table 7 / Figure 3
+run_simulink_ber_sweep('EbN0', 0:0.5:8, 'StopTime', 2e6)  % Table 7 settings
 ```
 
 ### 6.6 File-Based RTL Cosim Sweep
@@ -358,7 +358,7 @@ Drives the actual `PIPELINE = 1, NORMALIZE = 1` RTL through a continuous-stream 
 
 ```matlab
 cd Viterbi/coding/simulink
-cosim_rtl_ber_sweep
+cosim_rtl_ber_sweep('NBitsPerPoint', 1000000)  % Table 8 payload size
 ```
 
 ## 7. Synthesis
@@ -574,7 +574,12 @@ Because `NORMALIZE = 1` on both decoders (§4.3), each Eb/N0 point runs as a sin
 
 </div>
 
-Rows listed as `0 observed` mean zero observed errors over the finite $10^6$-bit run length (resolution $< 1.0 \times 10^{-6}$), not proof of zero BER.
+Table 8 reports generated payload lengths. Its original two-symbol tail left
+999,990 scored soft decisions and 999,991 hard decisions per point. Zero
+observed errors applies only to those scored decisions. The
+[updated sweep](coding/simulink/README.md) supplies enough valid symbols
+for both tracebacks and requires a decision for every payload bit. The
+archived results above and Figure 4 have not been regenerated.
 
 The BER curve is plotted in *Figure 4*.
 
@@ -588,7 +593,9 @@ The BER curve is plotted in *Figure 4*.
 
 The RTL soft curve is slightly better than the toolbox 3-bit curve in *Figure 3* because the RTL consumes signed 8-bit soft samples directly while the Simulink branch pays a quantization penalty for the 3-bit soft input (§8.2). Hard agrees within Monte-Carlo noise.
 
-> **Note.** `matlab -batch` may print an *"Access violation detected"* dump from `libmwcustom_holes_factory.dll` on exit (R2025b, observed on Update 2 and 5). The exit fault occurs *after* `cosim_rtl_ber.csv` / `.png` are written, so the artifacts themselves are correct; verify fresh timestamps on the output files before using the results.
+> **Note.** Some R2025b batch runs reported an access violation on exit.
+> If a run fails, check the simulator log and verify the scored bit counts
+> before using the output. A recent timestamp alone cannot confirm success.
 
 ### 8.4 Final Design State and Cross-Tool Trend Check
 
