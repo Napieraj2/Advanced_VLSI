@@ -328,7 +328,7 @@ vsim -c tb_viterbi_hard_decoder_awgn -do "run -all; quit -f"
 
 ### 6.3 Quartus Synthesis
 
-From [Viterbi/coding/verilog/quartus/](coding/verilog/quartus), either revision can be compiled standalone (full setup is described in §7.1):
+In [Viterbi/coding/verilog/quartus/](coding/verilog/quartus), compile either revision independently (see §7.1 for setup). Run the two `quartus_sta` commands only after providing `critical_path_extract.tcl` in that folder. The repository does not include this script.
 
 ```bash
 quartus_sh --flow compile viterbi_soft
@@ -376,7 +376,7 @@ The two decoders were pushed through the same Cyclone V flow as the FIR sub-proj
 | SDC reference clock | 100 MHz (`viterbi.sdc`, identical to `fir.sdc`) — used only as a fixed reference for slack reporting; not a project requirement |
 | Revisions | `viterbi_soft` (top: `viterbi_soft_decoder`)<br>`viterbi_hard` (top: `viterbi_hard_decoder`) |
 | Shared SDC | [viterbi.sdc](coding/verilog/quartus/viterbi.sdc) — 100 MHz clock, 5.0/0.0 ns I/O delay, false-path on `rst_n` |
-| Critical-path script | [critical_path_extract.tcl](coding/verilog/quartus/critical_path_extract.tcl) |
+| Critical-path script | `critical_path_extract.tcl` (external prerequisite for timing extraction) |
 
 </div>
 
@@ -386,14 +386,7 @@ The two decoders were pushed through the same Cyclone V flow as the FIR sub-proj
 
 </div>
 
-From the [quartus/](coding/verilog/quartus) folder, either revision can be compiled standalone:
-
-```bash
-quartus_sh --flow compile viterbi_soft
-quartus_sh --flow compile viterbi_hard
-quartus_sta -t critical_path_extract.tcl viterbi_soft
-quartus_sta -t critical_path_extract.tcl viterbi_hard
-```
+See [§6.3 Quartus Synthesis](#63-quartus-synthesis) for the compile and timing commands for both revisions.
 
 ### 7.2 Post-Fit Results
 
