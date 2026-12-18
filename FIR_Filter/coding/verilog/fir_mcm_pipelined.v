@@ -5,7 +5,7 @@
 // PIPELINE REGISTERS at every stage of the binary adder tree, identical to
 // fir_pipelined.v.  This breaks the critical path into manageable segments.
 //
-// Pipeline latency: 8 clock cycles (1 product reg + 7 tree stages)
+// Additional latency vs. fir_mcm: 8 clock cycles (1 product reg + 7 tree stages)
 // Throughput:       1 sample/clock at a much higher Fmax than fir_mcm.
 //
 // 192-tap, Q20, 21-bit signed coefficients.
@@ -286,14 +286,14 @@ module fir_mcm_pipelined #(
     end
 
     // ----- Valid pipeline (shift register matching tree depth) -----
-    // Total pipeline: 1 (product reg) + 7 (tree stages) = 8 cycles
-    reg [STAGES:0] valid_pipe;
+    // From tap capture to dout: product + 7 tree stages + output = 9 clocks.
+    reg [STAGES+1:0] valid_pipe;
 
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n)
             valid_pipe <= 0;
         else
-            valid_pipe <= {valid_pipe[STAGES-1:0], din_valid};
+            valid_pipe <= {valid_pipe[STAGES:0], din_valid};
     end
 
     // ----- Output -----
@@ -303,7 +303,7 @@ module fir_mcm_pipelined #(
             dout_valid <= 1'b0;
         end else begin
             dout       <= sat_output(tree_s7);
-            dout_valid <= valid_pipe[STAGES];
+            dout_valid <= valid_pipe[STAGES+1];
         end
     end
 

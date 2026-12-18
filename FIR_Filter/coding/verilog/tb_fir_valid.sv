@@ -1,5 +1,5 @@
 // Compile one copy of each DUT. From this directory:
-// $ verilator --binary --timing --top-module tb_fir_valid -Wno-fatal --unroll-count 256 fir_basic.v fir_pipelined.v tb_fir_valid.sv
+// $ verilator --binary --timing --top-module tb_fir_valid -Wno-fatal --unroll-count 256 fir_basic.v fir_pipelined.v fir_mcm.v fir_mcm_pipelined.v tb_fir_valid.sv
 // ./obj_dir/Vtb_fir_valid
 `timescale 1ns/1ps
 module tb_fir_valid;
@@ -11,6 +11,12 @@ module tb_fir_valid;
                      .dout(basic_data), .dout_valid(basic_valid));
     fir_pipelined piped (.clk, .rst_n, .din, .din_valid,
                          .dout(pipe_data), .dout_valid(pipe_valid));
+    wire signed [31:0] mcm_data, mcm_pipe_data;
+    wire mcm_valid, mcm_pipe_valid;
+    fir_mcm mcm (.clk, .rst_n, .din, .din_valid,
+                 .dout(mcm_data), .dout_valid(mcm_valid));
+    fir_mcm_pipelined mcm_pipe (.clk, .rst_n, .din, .din_valid,
+                                .dout(mcm_pipe_data), .dout_valid(mcm_pipe_valid));
     always #5 clk = ~clk;
 
     // A sample captured at edge n reaches the basic output at n+1.
@@ -20,6 +26,15 @@ module tb_fir_valid;
     logic signed [15:0] history [0:191];
     int basic_count, pipe_count, errors;
     bit clipped_hi, clipped_lo;
+
+    task automatic check_result(input string label_text, input logic valid,
+                                input logic signed [31:0] data, input int slot);
+        if (valid !== pending[slot] || (pending[slot] && data !== expected[slot])) begin
+            if (errors < 8) $display("%s at %t: got %b/%d expected %b/%d", label_text,
+                                     $time, valid, data, pending[slot], expected[slot]);
+            errors++;
+        end
+    endtask
 
     task automatic cycle(input bit reset, input bit accept,
                          input logic signed [15:0] sample);
@@ -31,21 +46,16 @@ module tb_fir_valid;
         @(posedge clk);
         #1;
         if (reset) begin
-            if ({basic_valid, pipe_valid, basic_data, pipe_data} !== '0)
+            if ({mcm_valid, mcm_pipe_valid, mcm_data, mcm_pipe_data,
+                 basic_valid, pipe_valid, basic_data, pipe_data} !== '0)
                 $fatal(1, "Reset failed");
             for (int i = 0; i < 9; i++) pending[i] = 0;
             for (int i = 0; i < 192; i++) history[i] = 0;
         end else begin
-            if (basic_valid !== pending[0] || (pending[0] && basic_data !== expected[0])) begin
-                if (errors < 8) $display("basic at %t: got %b/%d expected %b/%d", $time,
-                                        basic_valid, basic_data, pending[0], expected[0]);
-                errors++;
-            end
-            if (pipe_valid !== pending[8] || (pending[8] && pipe_data !== expected[8])) begin
-                if (errors < 8) $display("pipeline at %t: got %b/%d expected %b/%d", $time,
-                                        pipe_valid, pipe_data, pending[8], expected[8]);
-                errors++;
-            end
+            check_result("basic", basic_valid, basic_data, 0);
+            check_result("pipeline", pipe_valid, pipe_data, 8);
+            check_result("MCM", mcm_valid, mcm_data, 0);
+            check_result("MCM pipeline", mcm_pipe_valid, mcm_pipe_data, 8);
             if (basic_valid) basic_count++;
             if (pipe_valid) pipe_count++;
             for (int i = 8; i > 0; i--) begin
