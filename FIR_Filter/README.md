@@ -83,7 +83,7 @@ Table 2 summarizes the final floating-point and quantized filter-response metric
 A 16-bit signed input multiplied by a 21-bit signed coefficient yields a 37-bit signed product. In the worst case, accumulation reaches 74,676,844,942, which requires a 38-bit internal accumulator to prevent overflow and preserve numerical correctness through the linear-phase computation.  Since most system interfaces use standard fixed word sizes, two options were considered: either widening the external output to 64 bits, which would waste a significant portion of the available range, or keeping a 32-bit signed output and saturating the final result.  This approach preserves safe internal arithmetic while maintaining compatibility with a narrower system interface. The main hardware cost is unchanged, because the 38-bit value must still propagate through the adder tree internally. The only difference is at the output boundary, where the result is saturated to 32 bits instead of exporting the full internal width.
 
 ## 4. Verilog Implementation
-I kept the ModelSim flow the same for all seven architectures. That made comparison much easier. Every testbench has two phases so I can check both the impulse-response sequence and the steady-state DC behavior. *Table 3* lists the common simulation conditions used across all architectures. Loop iterations scale by architecture to allow complete output flushing, as summarized in *Table 4*. Multi-channel designs (L=2, L=3) feed de-interleaved inputs: the impulse goes into channel 0 only (`din_0 = 1`, others zero), and the step drives all channels equally (`din_k = 1000`). Output verification checks that the interleaved coefficient sequence across channels reconstructs the original 192-tap impulse response exactly.
+I kept the ModelSim flow the same for all seven architectures. That made comparison much easier. Each original testbench has two phases so I can check both the impulse-response sequence and the steady-state DC behavior. *Table 3* lists the common simulation conditions used across all architectures. Loop iterations scale by architecture to allow complete output flushing, as summarized in *Table 4*. Multi-channel designs (L=2, L=3) feed de-interleaved inputs: the impulse goes into channel 0 only (`din_0 = 1`, others zero), and the step drives all channels equally (`din_k = 1000`). Output verification checks that the interleaved coefficient sequence across channels reconstructs the original 192-tap impulse response exactly.
 
 | Parameter | Value |
 |---|---|
@@ -110,7 +110,7 @@ To compile all variants quickly in a shell environment:
 Quartus:
 
 ```powershell
-Set-Location "[Path to project folder]\coding\verilog\quartus"
+Set-Location -ErrorAction Stop -LiteralPath "[Path to project folder]\coding\verilog\quartus"
 $quartus = "[Path to quartus shell]\quartus_sh.exe"
 $revisions = @('fir_basic','fir_pipelined','fir_parallel_L2','fir_parallel_L3','fir_parallel_L3_pipelined','fir_mcm','fir_mcm_pipelined')
 foreach ($rev in $revisions) {
@@ -122,13 +122,16 @@ foreach ($rev in $revisions) {
 ModelSim:
 
 ```powershell
-Set-Location "[Path to project folder]\coding\verilog"
+Set-Location -ErrorAction Stop -LiteralPath "[Path to project folder]\coding\verilog"
 $vlib = "[Path to ModelSim]\vlib.exe"
 $vlog = "[Path to ModelSim]\vlog.exe"
 $vsim = "[Path to ModelSim]\vsim.exe"
 $tests = @('tb_fir','tb_fir_pipelined','tb_fir_parallel_L2','tb_fir_parallel_L3','tb_fir_parallel_L3_pipelined','tb_fir_mcm','tb_fir_mcm_pipelined')
-if (Test-Path work_verilog) { Remove-Item -Recurse -Force work_verilog }
+if (Test-Path -LiteralPath work_verilog -ErrorAction Stop) {
+    throw "Preserve the existing work_verilog library. Run in a fresh copy or move it aside first."
+}
 & $vlib work_verilog
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 Get-ChildItem *.v | ForEach-Object {
 	& $vlog -work work_verilog $_.Name
 	if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -138,6 +141,10 @@ foreach ($tb in $tests) {
 	if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 ```
+
+**Checking output timing.** The ModelSim loop above runs the original waveform examples. For a self-checking simulation, use the commands at the top of [the single-lane bench](coding/verilog/tb_fir_valid.sv) and [the parallel bench](coding/verilog/tb_fir_parallel_valid.sv) from `coding/verilog`. Compile just one copy of each module. Both benches use the default 192 taps.
+
+For an input accepted at rising edge *n*, check the settled output and `dout_valid` at *n + 1* on direct designs or *n + 9* on pipelined designs. Invalid input holds the sample history while pending results drain. Reset discards pending results. The waveform timestamps and synthesis figures below describe the original implementation and have not been regenerated for the corrected valid path.
 
 ### 4.1 Direct-Form FIR (`fir_basic.v`)
 The baseline implementation is the standard FIR realization shown in *Equation 1*. A direct 192-tap implementation would require 192 multipliers, which is costly. However, linear-phase symmetry allows the delay line to be folded into pre-add pairs, as shown in *Equation 2* [3]. The resulting structure uses 96 pre-adders, 96 multipliers, and a single combinational adder tree to reduce the products to one final sum.  Simulation results were consistent with the expected behavior. The 192-sample impulse response matched the designed coefficient set, the symmetric coefficient pairs aligned correctly, and the step response settled to 1,018,790,000, which is equal to `sum(coeff) × 1000`. This corresponds to a DC gain of approximately 0.972, or about −0.25 dB, which remains safely within the 0.5 dB passband limit.
@@ -276,7 +283,7 @@ $$L_{total} = 1 + 7 + 1 = 9$$
 (*Equation 28*)
 
 #### Performance Summary
-Table 6 compares the non-pipelined and pipelined \(L = 3\) architectures at the structural level. The interface is unchanged from `fir_parallel_L3`: the design accepts three input samples per clock (`din_0`, `din_1`, `din_2`) and produces three output samples per clock (`dout_0`, `dout_1`, `dout_2`). The `dout_valid` signal is generated by an 8-bit shift register that delays `din_valid` through the pipeline so that output validity remains aligned with the corresponding filtered results. Functionally, the outputs still match `fir_parallel_L3` bit-for-bit. The difference is in latency and bookkeeping rather than numerical behavior.
+Table 6 compares the non-pipelined and pipelined \(L = 3\) architectures at the structural level. The interface is unchanged from `fir_parallel_L3`: the design accepts three input samples per clock (`din_0`, `din_1`, `din_2`) and produces three output samples per clock (`dout_0`, `dout_1`, `dout_2`). The `dout_valid` signal is generated by a 9-bit shift register feeding the output register that delays `din_valid` through the pipeline so that output validity remains aligned with the corresponding filtered results. Functionally, the outputs still match `fir_parallel_L3` bit-for-bit. The difference is in latency and bookkeeping rather than numerical behavior.
 
 | Metric | fir\_parallel\_L3 | fir\_parallel\_L3\_pipelined |
 |---|---|---|
