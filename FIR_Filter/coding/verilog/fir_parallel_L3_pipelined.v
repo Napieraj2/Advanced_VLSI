@@ -403,14 +403,14 @@ module fir_parallel_L3_pipelined #(
     // =====================================================================
     //  Valid pipeline (shift register matching tree depth)
     // =====================================================================
-    //  Total pipeline: 1 (product reg s0) + 7 (tree stages s1–s7) = 8 cycles
-    reg [STAGES:0] valid_pipe;  // 8 bits
+    // From tap capture to dout: product + 7 tree stages + output = 9 clocks.
+    reg [STAGES+1:0] valid_pipe;
 
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n)
-            valid_pipe <= {(STAGES+1){1'b0}};
+            valid_pipe <= 0;
         else
-            valid_pipe <= {valid_pipe[STAGES-1:0], din_valid};
+            valid_pipe <= {valid_pipe[STAGES:0], din_valid};
     end
 
     // =====================================================================
@@ -426,7 +426,7 @@ module fir_parallel_L3_pipelined #(
             dout_0     <= sat_output(s7_y0);
             dout_1     <= sat_output(s7_y1);
             dout_2     <= sat_output(s7_y2);
-            dout_valid <= valid_pipe[STAGES];
+            dout_valid <= valid_pipe[STAGES+1];
         end
     end
 

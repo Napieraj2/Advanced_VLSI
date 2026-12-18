@@ -325,17 +325,21 @@ module fir_parallel_L3 #(
     end
 
     // --- Output register ---
+    // The sum uses the delay line captured one clock earlier.
+    reg pending_valid;
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
+            pending_valid <= 1'b0;
             dout_0     <= {W_OUT{1'b0}};
             dout_1     <= {W_OUT{1'b0}};
             dout_2     <= {W_OUT{1'b0}};
             dout_valid <= 1'b0;
         end else begin
+            pending_valid <= din_valid;
             dout_0     <= sat_output(sum_y0);
             dout_1     <= sat_output(sum_y1);
             dout_2     <= sat_output(sum_y2);
-            dout_valid <= din_valid;
+            dout_valid <= pending_valid;
         end
     end
 
