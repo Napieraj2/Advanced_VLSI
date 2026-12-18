@@ -6,7 +6,7 @@
 //   96 products → 1 sum  (combinational in fir_basic)
 // into 7 registered stages (ceil(log2(96)) = 7), greatly improving Fmax.
 //
-// Pipeline latency: 7 extra clock cycles compared to fir_basic.
+// Pipeline latency: 8 extra clock cycles compared to fir_basic.
 // Throughput:       1 sample/clock (same), but at a much higher Fmax.
 //
 // 192-tap, Q20, 21-bit signed coefficients.
@@ -244,14 +244,14 @@ module fir_pipelined #(
     end
 
     // ----- Valid pipeline (shift register matching tree depth) -----
-    // Total pipeline: 1 (product reg) + 7 (tree stages) = 8 cycles
-    reg [STAGES:0] valid_pipe;
+    // From tap capture to dout: product + 7 tree stages + output = 9 clocks.
+    reg [STAGES+1:0] valid_pipe;
 
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n)
             valid_pipe <= 0;
         else
-            valid_pipe <= {valid_pipe[STAGES-1:0], din_valid};
+            valid_pipe <= {valid_pipe[STAGES:0], din_valid};
     end
 
     // ----- Output -----
@@ -261,7 +261,7 @@ module fir_pipelined #(
             dout_valid <= 1'b0;
         end else begin
             dout       <= sat_output(tree_s7);
-            dout_valid <= valid_pipe[STAGES];
+            dout_valid <= valid_pipe[STAGES+1];
         end
     end
 

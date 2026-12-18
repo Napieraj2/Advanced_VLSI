@@ -177,14 +177,17 @@ module fir_basic #(
         sum_all = t6[0] + t6[1];
     end
 
-    // ----- Output register -----
+    // The registered sum uses taps from the previous edge.
+    reg pending_valid;
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            dout       <= {W_OUT{1'b0}};
-            dout_valid <= 1'b0;
+            pending_valid <= 1'b0;
+            dout          <= {W_OUT{1'b0}};
+            dout_valid    <= 1'b0;
         end else begin
-            dout       <= sat_output(sum_all);
-            dout_valid <= din_valid;
+            pending_valid <= din_valid;
+            dout          <= sat_output(sum_all);
+            dout_valid    <= pending_valid;
         end
     end
 
